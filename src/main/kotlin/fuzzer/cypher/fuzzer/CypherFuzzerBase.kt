@@ -40,10 +40,53 @@ abstract class CypherFuzzerBase(open val settings: CypherFuzzerSettings) : Fuzze
      */
     abstract fun getRelationships(vararg nodePairs: Pair<CypherNode, Node>): List<CypherRelationship>
 
-    private fun getRelationshipPairs(
+    private fun getRelationshipPairsWithNodeLabels(
         relationships: List<CypherRelationship>,
         nodePairs: List<Pair<CypherNode, Node>>
     ): List<Pair<CypherRelationship, Relationship>> {
+
+        return relationships.flatMap { relationship ->
+            CypherRelationshipType.entries.flatMap { relationshipType ->
+
+                val ingoingNodes = nodePairs.filter { nPair ->
+                    nPair.first.relations.any { (label, direction, _) ->
+                        label == relationship.label &&
+                                (direction == relationshipType.direction() ||
+                                        relationshipType == CypherRelationshipType.BIDIRECTIONAL)
+                    }
+                }
+
+                val outgoingNodes = nodePairs.filter { nPair ->
+                    nPair.first.relations.any { (label, direction, otherLabel) ->
+                        label == relationship.label &&
+                                (direction == relationshipType.direction().inverse() ||
+                                        relationshipType == CypherRelationshipType.BIDIRECTIONAL) &&
+                                ingoingNodes.any { it.first.label == otherLabel }
+                    }
+                }
+
+                ingoingNodes.flatMap { inNode ->
+                    val inOutMatches = outgoingNodes.filter { outNode -> outNode.first.label == inNode.first.label  }
+                    inOutMatches.map { it ->
+                        Pair(
+                            relationship,
+                            cypherStatementGenerator.createRelationship(
+                            relationshipType,
+                            relationship,
+                            inNode.second,
+                            it.second
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun getRelationshipPairs(
+        relationships: List<CypherRelationship>,
+        nodePairs: List<Pair<CypherNode, Node>>
+    ): MutableList<Pair<CypherRelationship, Relationship>> {
 
         fun getEmptyNode(): Node = Cypher.anyNode(String.randomWord(random))
 
@@ -71,7 +114,7 @@ abstract class CypherFuzzerBase(open val settings: CypherFuzzerSettings) : Fuzze
                     outgoingNode.second,
                 )
             )
-        }
+        } as MutableList<Pair<CypherRelationship, Relationship>>
     }
 
     private fun getMatchStatement(nodes: List<Node>, relationships: List<Relationship>): List<PatternElement> =
@@ -91,7 +134,7 @@ abstract class CypherFuzzerBase(open val settings: CypherFuzzerSettings) : Fuzze
     /**
      * Returns the relationships used in MATCH clause
      */
-    abstract fun getRelationshipsInMatch(relationships: List<Pair<CypherRelationship, Relationship>>): List<Pair<CypherRelationship, Relationship>>
+    abstract fun getRelationshipsInMatch(relationships: List<Pair<CypherRelationship, Relationship>>, requireNodeLabels: Boolean = false): List<Pair<CypherRelationship, Relationship>>
 
     /**
      * Returns the condition of the WHERE clause
@@ -117,20 +160,35 @@ abstract class CypherFuzzerBase(open val settings: CypherFuzzerSettings) : Fuzze
         val nodePairs = getNodePairs(nodes)
 
         val relationships = getRelationships(*nodePairs.toTypedArray())
-        val relationshipPairs = getRelationshipPairs(relationships, nodePairs)
 
         val nodesInMatch = getNodesInMatch(nodePairs)
-        val relationshipsInMatch = getRelationshipsInMatch(relationshipPairs)
+
+        val relationshipPairs = getRelationshipPairs(relationships, nodePairs)
+        val relationshipPairsWitNodeLabels = mutableListOf<Pair<CypherRelationship, Relationship>>()
+
+        // ensure that at least one node has a label so a condition can be made
+        if (nodesInMatch.isEmpty() && relationshipPairs.all { it -> it.second.left.labels.all { it.value.isBlank() } && it.second.right.labels.all { it.value.isBlank() } }) {
+            relationshipPairsWitNodeLabels.addAll(getRelationshipPairsWithNodeLabels(relationships, nodePairs))
+            relationshipPairs.addAll(relationshipPairsWitNodeLabels.filter { it.second.right.labels.any { l -> !l.value.isEmpty() } || it.second.left.labels.any { l -> !l.value.isEmpty() } })
+        }
+
+        val relationshipsInMatch = getRelationshipsInMatch(relationshipPairs, nodesInMatch.isEmpty())
+        val relationshipsInMatchWithNodeLabels = relationshipsInMatch.filter { r -> r.second.left.labels.any { it.value.isNotBlank() } || r.second.right.labels.any { it.value.isNotBlank() } }
 
         val nodesReferencedInMatch = (nodesInMatch +
-                relationshipsInMatch.map { nodePairs.firstOrNull { node -> node.second.symbolicName == it.second.left.symbolicName } } +
-                relationshipsInMatch.map { nodePairs.firstOrNull { node -> node.second.symbolicName == it.second.right.symbolicName } })
-                    .filterNotNull()
-                    .distinctBy { it.first.label }
+                relationshipsInMatchWithNodeLabels
+                    .map { nodePairs.firstOrNull { node -> node.second.symbolicName == it.second.left.symbolicName } } +
+                relationshipsInMatchWithNodeLabels
+                    .map { nodePairs.firstOrNull { node -> node.second.symbolicName == it.second.right.symbolicName } }
+                )
+                .filterNotNull()
+
+        // clear used identifiers
+        cypherStatementGenerator.clearUsedIdentifiers()
 
         return Cypher
             .match(getMatchStatement(nodesInMatch.map { it.second }, relationshipsInMatch.map { it.second }))
-            .where(getCondition(nodesReferencedInMatch, relationshipsInMatch))
+            .where(getCondition(nodesReferencedInMatch.filter { it.first.label.isNotBlank() }, relationshipsInMatch.filter { it.first.label.isNotBlank() }))
             .returning(*getReturn(nodesReferencedInMatch, relationshipsInMatch).toTypedArray())
             .addLimit(random)
             .build()

@@ -23,7 +23,7 @@ fun main() {
     // executeRandomFuzzer()
     // executeRandomRangeCypherFuzzer()
     // executeTargetCypherFuzzer()
-    // executeExplorerCypherFuzzer()
+    executeExplorerCypherFuzzer()
 }
 
 fun executeExplorerCypherFuzzer() {
@@ -41,23 +41,52 @@ fun executeExplorerCypherFuzzer() {
     val explorerCypherFuzzerSettings = ExplorerCypherFuzzerSettings(
         random = Random(123),
         nodesInMatch = 1..1,
-        nodeConditions = 1..1,
+        nodeConditions = 0..0,
         returningNodes = 1..1,
-        relationshipsInMatch = 1..1,
+        relationshipsInMatch = 0..0,
         relationshipConditions = 0..0,
-        returningRelationships = 1..1,
+        returningRelationships = 0..0,
         session = driver.session(),
     )
     val explorerCypherFuzzer = ExplorerCypherFuzzer(
         explorerCypherFuzzerSettings
     )
 
-    explorerCypherFuzzer
-        .fuzz()
-        .take(10)
-        .forEach {
-            println(it)
+    var queryCount = 0
+    var successfulQueries = 0
+    var failedQueries = 0
+    var emptyQueries = 0
+    var nonEmptyQueries = 0
+
+    driver.session().use { session ->
+        session.executeRead { tx ->
+            explorerCypherFuzzer
+                .fuzz()
+                .take(100_000)
+                .forEach {
+                    queryCount++
+                    try {
+                        println(it)
+                        val result = tx.run(it)
+                        if (result.hasNext()) {
+                            nonEmptyQueries++
+                        } else {
+                            emptyQueries++
+                        }
+                        result.consume()
+                        successfulQueries++
+                    } catch (e: Exception) {
+                        failedQueries++
+                    }
+                }
         }
+    }
+    println("total $queryCount")
+    println("successful $successfulQueries")
+    println("failed $failedQueries")
+    println("non empty $nonEmptyQueries")
+    println("empty $emptyQueries")
+
     driver.close()
 }
 

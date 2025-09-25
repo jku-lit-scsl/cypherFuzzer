@@ -6,6 +6,7 @@ import fuzzer.cypher.schema.elements.CypherNode
 import fuzzer.cypher.schema.elements.CypherRelationship
 import fuzzer.dictionary.word.WordDictionary
 import fuzzer.dictionary.word.randomWord
+import fuzzer.fuzzer.cypher.Keywords
 import org.neo4j.cypherdsl.core.Condition
 import org.neo4j.cypherdsl.core.Cypher
 import org.neo4j.cypherdsl.core.Node
@@ -17,21 +18,23 @@ import kotlin.reflect.KClass
 
 class CypherStatementGenerator(val random: Random) {
 
-    private val usedNames: HashSet<String> by lazy { HashSet() }
+    private val usedIdentifiers: HashSet<String> by lazy { HashSet() }
 
     private val wordDictionary: WordDictionary by lazy { WordDictionary() }
 
-    private fun uniqueName(): String {
+    private fun uniqueIdentifier(): String {
         var word: String
         do {
             word = wordDictionary.get(random)
-        } while (!usedNames.add(word))
+        } while (Keywords.entries.any { it.literal.equals(word, true) } || !usedIdentifiers.add(word))
         return word
     }
 
+    fun clearUsedIdentifiers() = usedIdentifiers.clear()
+
     fun createNode(node: CypherNode): Node = Cypher
             .node(node.label)
-            .named(uniqueName())
+            .named(uniqueIdentifier())
 
     fun createRelationship(relationshipType: CypherRelationshipType, relationship: CypherRelationship, a: Node, b: Node): Relationship =
         when (relationshipType) {
@@ -42,15 +45,15 @@ class CypherStatementGenerator(val random: Random) {
 
     private fun createRelationshipTo(relationship: CypherRelationship, a: Node, b: Node): Relationship = a
         .relationshipTo(b, relationship.label)
-        .named(uniqueName())
+        .named(uniqueIdentifier())
 
     private fun createRelationshipFrom(relationship: CypherRelationship, a: Node, b: Node): Relationship = a
         .relationshipFrom(b, relationship.label)
-        .named(uniqueName())
+        .named(uniqueIdentifier())
 
     private fun createBidirectionalRelationship(relationship: CypherRelationship, a: Node, b: Node): Relationship = a
         .relationshipBetween(b, relationship.label)
-        .named(uniqueName())
+        .named(uniqueIdentifier())
 
     fun generateMatchExpression(vararg elements: PatternElement): List<PatternElement> {
         return listOf(*elements)

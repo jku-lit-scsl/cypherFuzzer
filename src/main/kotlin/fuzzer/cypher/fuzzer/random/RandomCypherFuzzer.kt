@@ -79,8 +79,11 @@ open class RandomCypherFuzzer(override val settings: RandomRangeCypherFuzzerSett
         return nodes.shuffled(random).take(random.randomSubRange(settings.nodesInMatch).last)
     }
 
-    override fun getRelationshipsInMatch(relationships: List<Pair<CypherRelationship, Relationship>>): List<Pair<CypherRelationship, Relationship>> {
-        return relationships.shuffled(random).take(random.randomSubRange(settings.relationshipsInMatch).last)
+    override fun getRelationshipsInMatch(relationships: List<Pair<CypherRelationship, Relationship>>, requireNodeLabels: Boolean): List<Pair<CypherRelationship, Relationship>> {
+        return relationships
+            .shuffled(random)
+            .filter { !requireNodeLabels || it.second.left.labels.any { label -> label.value.isNotBlank() } || it.second.right.labels.any { label -> label.value.isNotBlank() } }
+            .take(random.randomSubRange(settings.relationshipsInMatch).last)
     }
 
     override fun getCondition(
@@ -88,19 +91,20 @@ open class RandomCypherFuzzer(override val settings: RandomRangeCypherFuzzerSett
         relationships: List<Pair<CypherRelationship, Relationship>>
     ): Condition {
         val nodeConditions = random.randomSubRange(settings.nodeConditions)
-            .map {
-                val nodesShuffled = nodes.shuffled(random)
-                cypherStatementGenerator.generateCondition(
-                    nodesShuffled[0].second,
-                    nodesShuffled[0].first.attributes.randomOrElse(random, Pair("", Nothing::class))
-                )}
+                .map {
+                    val nodesShuffled = nodes.filter { n -> !n.first.label.isEmpty() }.shuffled(random)
+                    cypherStatementGenerator.generateCondition(
+                        nodesShuffled[0].second,
+                        nodesShuffled[0].first.attributes.randomOrElse(random, Pair("", Nothing::class))
+                    )}
+
         val relationshipConditions = random.randomSubRange(settings.relationshipConditions)
-            .map {
-                val relationshipsShuffled = relationships.shuffled(random)
-                cypherStatementGenerator.generateCondition(
-                    relationshipsShuffled[0].second,
-                    relationshipsShuffled[0].first.attributes.randomOrElse(random, Pair("", Nothing::class))
-                ) }
+                .map {
+                    val relationshipsShuffled = relationships.shuffled(random)
+                    cypherStatementGenerator.generateCondition(
+                        relationshipsShuffled[0].second,
+                        relationshipsShuffled[0].first.attributes.randomOrElse(random, Pair("", Nothing::class))
+                    ) }
 
         return (nodeConditions + relationshipConditions + Cypher.noCondition())
             .reduce { acc, condition ->
